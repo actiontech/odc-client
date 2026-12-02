@@ -17,6 +17,7 @@
 import { getTableColumnList, getTableInfo } from '@/common/network/table';
 import { getView } from '@/common/network/view';
 import { ITableColumn } from '@/d.ts';
+import { parsePgCatalogSchemaName } from '@/page/Workspace/SideBar/ResourceTree/pgThreeLayer';
 import { TableColumn } from '@/page/Workspace/components/CreateTable/interface';
 import SessionStore from '@/store/sessionManager/session';
 
@@ -51,6 +52,39 @@ function hasConnect(session: SessionStore) {
   return session?.sessionId && session?.database?.dbName;
 }
 
+/**
+ * Path A 会话库名（catalog.schema）与 identities 短 schema 桶键对齐。
+ * 查桶可用短名 / Path A 全名 / 后缀匹配；不改变 allIdentities 索引结构。
+ */
+function resolveIdentityBucket(
+  allIdentities: SessionStore['allIdentities'] | undefined,
+  name?: string
+) {
+  if (!allIdentities || !name) {
+    return undefined;
+  }
+  const direct =
+    allIdentities[name] || allIdentities[name.toLowerCase()];
+  if (direct) {
+    return direct;
+  }
+  const parsed = parsePgCatalogSchemaName(name);
+  if (parsed?.schema) {
+    const byShort =
+      allIdentities[parsed.schema] ||
+      allIdentities[parsed.schema.toLowerCase()];
+    if (byShort) {
+      return byShort;
+    }
+  }
+  const suffixKey = Object.keys(allIdentities).find(
+    (key) =>
+      key.endsWith('.' + name) ||
+      key.toLowerCase().endsWith('.' + name.toLowerCase())
+  );
+  return suffixKey ? allIdentities[suffixKey] : undefined;
+}
+
 export function getModelService(
   { modelId: _modelId, delimiter },
   sessionFunc: () => SessionStore
@@ -77,9 +111,10 @@ export function getModelService(
         sessionFunc()?.queryIdentities()
       ]);
 
-      const dbObj =
-        sessionFunc()?.allIdentities[dbName] ||
-        sessionFunc()?.allIdentities[dbName?.toLowerCase()];
+      const dbObj = resolveIdentityBucket(
+        sessionFunc()?.allIdentities,
+        dbName
+      );
       if (!dbObj) {
         return [];
       }
@@ -103,15 +138,17 @@ export function getModelService(
       if (!hasConnect(sessionFunc())) {
         return;
       }
+      // API 仍用 Path A 会话库名（或显式 schema）；查桶单独归一
       const dbName = schemaName || sessionFunc()?.database?.dbName;
       if (
         /[\u4e00-\u9fa5\w]+/.test(realTableName) &&
         realTableName?.length < 500
       ) {
         await sessionFunc()?.queryIdentities(realTableName);
-        const db =
-          sessionFunc()?.allIdentities[dbName] ||
-          sessionFunc()?.allIdentities[dbName?.toLowerCase()];
+        const db = resolveIdentityBucket(
+          sessionFunc()?.allIdentities,
+          dbName
+        );
         const isTable = db?.tables?.includes(realTableName);
         const isView = db?.views?.includes(realTableName);
         if (isTable) {
@@ -183,9 +220,10 @@ export function getModelService(
          * schemaStore.queryIdentities(); 不能是阻塞的，编辑器对于函数的超时时间有严格的要求，不能超过 300ms，调用这个接口肯定会超过这个时间。
          */
         await sessionFunc()?.queryIdentities(realTableName);
-        const db =
-          sessionFunc()?.allIdentities[dbName] ||
-          sessionFunc()?.allIdentities[dbName?.toLowerCase()];
+        const db = resolveIdentityBucket(
+          sessionFunc()?.allIdentities,
+          dbName
+        );
         const isTable = db?.tables?.includes(realTableName);
         const isView = db?.views?.includes(realTableName);
         if (isTable) {
