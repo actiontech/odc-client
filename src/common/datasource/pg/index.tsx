@@ -67,12 +67,12 @@ const items: Record<ConnectType.PG, IDataSourceModeConfig> = {
       disableURLParse: true
     },
     features: {
-      // Align with ODC backend PostgreSQLFeatures + odc_version_diff_config:
-      // PG 后端在本期仅承诺 ASYNC（数据库变更）任务；SQL_PLAN / DATA_ARCHIVE /
-      // DATA_DELETE / IMPORT / EXPORT / EXPORT_RESULT_SET / STRUCTURE_COMPARISON /
-      // MULTIPLE_ASYNC 均未在后端开放，前端入口同步收敛以避免点击后 unsupported。
-      // Refs: dms-ee#850, compat-RISK-3
-      task: [TaskType.ASYNC],
+      // PG 原生任务流仍仅承诺 ASYNC；SQL_PLAN / DATA_ARCHIVE / DATA_DELETE /
+      // IMPORT / STRUCTURE_COMPARISON / MULTIPLE_ASYNC 继续收敛。
+      // EXPORT / EXPORT_RESULT_SET 仅用于 DMS 嵌入路径的入口显隐：点击走
+      // openDMSExportWorkflow → Transit，不依赖后端 support_db_export。
+      // Refs: dms-ee#850, compat-RISK-3, S1-pg-export-odc-bridge §5
+      task: [TaskType.ASYNC, TaskType.EXPORT, TaskType.EXPORT_RESULT_SET],
       obclient: false,
       recycleBin: false, // PG 无回收站
       sessionManage: true,
