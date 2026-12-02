@@ -17,8 +17,9 @@
 /**
  * Unit tests for src/common/datasource/pg/index.tsx
  *
- * 覆盖目标（design.md §3.5 / §4.2 / §10.3，compat-RISK-3）：
- *   1. PG `features.task` 经收敛后等于 [TaskType.ASYNC]
+ * 覆盖目标（compat-RISK-3 + S1-pg-export-odc-bridge §5）：
+ *   1. PG `features.task` = [ASYNC, EXPORT, EXPORT_RESULT_SET]
+ *      （EXPORT* 仅服务 DMS 嵌入跳转入口显隐，其余任务类型仍收敛）
  *   2. PG 其它 features 字段保持原状（sessionManage / sessionParams / sqlExplain /
  *      plRun / groupResourceTree / sqlconsole = true；obclient / recycleBin = false）
  *   3. 横向回归：MySQL / Oracle / OceanBase 各自 features.task 数组未受波及
@@ -63,20 +64,21 @@ describe('datasource/pg/index features.task collapse (compat-RISK-3)', () => {
     expect(pgConfig).toBeDefined();
   });
 
-  it('features.task equals [TaskType.ASYNC] (only ASYNC kept)', () => {
-    expect(pgConfig.features.task).toEqual([TaskType.ASYNC]);
-    expect(pgConfig.features.task).toHaveLength(1);
-    expect(pgConfig.features.task[0]).toBe(TaskType.ASYNC);
+  it('features.task equals [ASYNC, EXPORT, EXPORT_RESULT_SET]', () => {
+    expect(pgConfig.features.task).toEqual([
+      TaskType.ASYNC,
+      TaskType.EXPORT,
+      TaskType.EXPORT_RESULT_SET
+    ]);
+    expect(pgConfig.features.task).toHaveLength(3);
   });
 
-  // map case · 旧任务类型必须全部移除
+  // map case · 其它已收敛任务类型必须仍移除（EXPORT* 已按 S1 §5 加回）
   const removedTaskCases: Array<{ name: string; taskType: TaskType }> = [
     { name: 'SQL_PLAN removed', taskType: TaskType.SQL_PLAN },
     { name: 'DATA_ARCHIVE removed', taskType: TaskType.DATA_ARCHIVE },
     { name: 'DATA_DELETE removed', taskType: TaskType.DATA_DELETE },
     { name: 'IMPORT removed', taskType: TaskType.IMPORT },
-    { name: 'EXPORT removed', taskType: TaskType.EXPORT },
-    { name: 'EXPORT_RESULT_SET removed', taskType: TaskType.EXPORT_RESULT_SET },
     {
       name: 'STRUCTURE_COMPARISON removed',
       taskType: TaskType.STRUCTURE_COMPARISON
