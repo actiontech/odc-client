@@ -1781,6 +1781,12 @@ export interface ISqlExecuteResult {
   withFullLinkTrace: boolean;
   withQueryProfile: boolean;
   traceEmptyReason?: string;
+  /** 结果集按页取数：本页每页行数 */
+  pageSize?: number;
+  /** 结果集按页取数：当前页码（从 1 起） */
+  pageIndex?: number;
+  /** 结果集按页取数：是否还有下一窗 */
+  hasNext?: boolean;
 }
 export interface ISqlExecuteResultTimer {
   name: string;
