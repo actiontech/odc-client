@@ -21,6 +21,7 @@ import {
 } from '@/common/network/table';
 import ExecuteSQLModal from '@/component/ExecuteSQLModal';
 import { ISQLLintReuslt } from '@/component/SQLLintResult/type';
+import { resolveResultSetPageSize } from '@/constant';
 import { EStatus, IResultSet, ISqlExecuteResultStatus, ITable } from '@/d.ts';
 import { generateResultSetColumns } from '@/store/helper';
 import modal, { ModalStore } from '@/store/modal';
@@ -77,10 +78,19 @@ class TableData extends React.Component<
     status: EStatus;
     hasExecuted: boolean;
     allowExport?: boolean;
+    /** 查看表数据按页取数：每页行数 */
+    pageSize: number;
+    /** 查看表数据按页取数：当前页码（从 1 起） */
+    pageIndex: number;
+    /** 是否还有下一窗 */
+    hasNext: boolean;
   }
 > {
   constructor(props) {
     super(props);
+    const initialPageSize = resolveResultSetPageSize(
+      props.session?.params?.queryLimit
+    );
     this.state = {
       dataLoading: false,
       isEditing: false,
@@ -92,7 +102,10 @@ class TableData extends React.Component<
       lintResultSet: null,
       status: null,
       hasExecuted: false,
-      allowExport: true
+      allowExport: true,
+      pageSize: initialPageSize,
+      pageIndex: 1,
+      hasNext: false
     };
   }
 
@@ -111,19 +124,27 @@ class TableData extends React.Component<
   }
 
   /**
-   * 重新加载表数据
+   * 重新加载表数据（按页取数；与 SQL 窗口口径一致）
    */
 
   public reloadTableData = async (
     tableName: string,
     keepInitialSQL: boolean = false,
-    limit: number = 1000
+    limit?: number,
+    pageOpts?: { pageSize?: number; pageIndex?: number }
   ) => {
     const { table, session } = this.props;
+    const { pageSize: statePageSize, pageIndex: statePageIndex } = this.state;
 
     if (!tableName || !table?.columns?.length) {
       return;
     }
+
+    const pageSize = resolveResultSetPageSize(
+      pageOpts?.pageSize ?? limit ?? statePageSize
+    );
+    const pageIndex =
+      pageOpts?.pageIndex ?? (limit != null ? 1 : statePageIndex) ?? 1;
 
     this.setState({
       dataLoading: true
@@ -133,9 +154,10 @@ class TableData extends React.Component<
       const data = await queryTableOrViewData(
         session?.database?.dbName,
         tableName,
-        limit,
+        pageSize,
         session.supportFeature.enableRowId,
-        session?.sessionId
+        session?.sessionId,
+        { pageSize, pageIndex }
       );
       if (data?.status !== ISqlExecuteResultStatus.SUCCESS && data?.track) {
         notification.error({
@@ -147,9 +169,18 @@ class TableData extends React.Component<
         session?.connection?.dialectType
       )?.[0];
       if (resultSet) {
+        const resolvedPageSize = data?.pageSize ?? pageSize;
+        const resolvedPageIndex = data?.pageIndex ?? pageIndex;
+        const rowCount = resultSet.rows?.length ?? 0;
+        // queryData 路径会把已带 LIMIT 的 SQL 再判成「不可分页」并回 hasNext=false，
+        // 满窗时若采信会导致「下一页」永久禁用。与 SQL 窗口翻页口径对齐：满窗即可下一页。
+        const hasNext = rowCount >= resolvedPageSize;
         this._resultSetKey = generateUniqKey();
         this.setState({
-          resultSet
+          resultSet,
+          pageSize: resolvedPageSize,
+          pageIndex: resolvedPageIndex,
+          hasNext
         });
       }
       this.setState({
@@ -162,6 +193,14 @@ class TableData extends React.Component<
         dataLoading: false
       });
     }
+  };
+
+  public handlePageFetch = async (pageSize: number, pageIndex: number) => {
+    const { tableName } = this.props;
+    await this.reloadTableData(tableName, false, undefined, {
+      pageSize,
+      pageIndex
+    });
   };
   public handleSaveRowData = async (
     newRows: any[],
@@ -417,7 +456,10 @@ class TableData extends React.Component<
       isEditing,
       lintResultSet,
       status,
-      allowExport
+      allowExport,
+      pageSize,
+      pageIndex,
+      hasNext
     } = this.state;
 
     return (
@@ -428,6 +470,11 @@ class TableData extends React.Component<
             key={this._resultSetKey}
             autoCommit={session?.params.autoCommit}
             showPagination={true}
+            enablePageFetch={true}
+            resultPageSize={pageSize}
+            resultPageIndex={pageIndex}
+            hasNext={hasNext}
+            onPageFetch={this.handlePageFetch}
             showMock={settingStore.enableMockdata}
             isEditing={isEditing}
             disableEdit={
@@ -454,7 +501,12 @@ class TableData extends React.Component<
             useUniqueColumnName={true}
             rows={resultSet.rows}
             resultHeight={`100%`}
-            onRefresh={(limit) => this.reloadTableData(tableName, false, limit)}
+            onRefresh={() =>
+              this.reloadTableData(tableName, false, undefined, {
+                pageSize,
+                pageIndex
+              })
+            }
             onExport={(limitToExport) => {
               this.setState({
                 limitToExport
