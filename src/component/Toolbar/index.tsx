@@ -97,6 +97,7 @@ function TButton({
     <ButtonStyleWrapper
       {...rest}
       disabled={disabled}
+      aria-disabled={disabled ? 'true' : 'false'}
       isRunning={isRunning}
       isActive={isActive}
       compact={compact}
@@ -126,6 +127,7 @@ function TButton({
           {...rest}
           icon={icon}
           disabled={disabled}
+          aria-disabled={disabled ? 'true' : 'false'}
           onClick={!disabled ? onClick : null}
         >
           {text}
@@ -140,6 +142,7 @@ function TButton({
           icon={icon}
           type="primary"
           disabled={disabled}
+          aria-disabled={disabled ? 'true' : 'false'}
           onClick={!disabled ? onClick : null}
           loading={isRunning}
         >
@@ -153,6 +156,7 @@ function TButton({
         <ButtonStyleWrapper
           {...rest}
           disabled={disabled}
+          aria-disabled={disabled ? 'true' : 'false'}
           isRunning={isRunning}
           isActive={isActive}
           compact={compact}
@@ -203,14 +207,12 @@ function TButton({
     );
   }
 
-  if (!isShowText) {
-    return (
-      <BasicToolTip placement={isMenuIcon ? 'top' : 'bottom'} title={text}>
-        {content}
-      </BasicToolTip>
-    );
-  }
-  return content;
+  // 有文案时仍挂 tooltip，避免自动化仅靠悬停文案、以及 isShowText 场景丢失 title
+  return (
+    <BasicToolTip placement={isMenuIcon ? 'top' : 'bottom'} title={text}>
+      {content}
+    </BasicToolTip>
+  );
 }
 
 function TDivider({ compact = false }: { compact?: boolean } = {}) {
