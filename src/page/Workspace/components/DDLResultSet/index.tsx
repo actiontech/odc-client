@@ -37,6 +37,11 @@ import { ReactComponent as SubmitSvg } from '@/svgr/Submit.svg';
 import { ReactComponent as TraceSvg } from '@/svgr/Trace.svg';
 
 import { getDataSourceModeConfig } from '@/common/datasource';
+import {
+  RESULT_SET_PAGE_SIZE_MAX,
+  RESULT_SET_PAGE_SIZE_MIN,
+  resolveResultSetPageSize
+} from '@/constant';
 import { isDMSWorkbench, openDMSExportFromResultSet } from '@/util/dms/export';
 import { uploadTableObject } from '@/common/network/sql';
 import {
@@ -64,9 +69,7 @@ import Icon, {
   MinusOutlined,
   PlusOutlined,
   SyncOutlined,
-  UpOutlined,
-  VerticalLeftOutlined,
-  VerticalRightOutlined
+  UpOutlined
 } from '@ant-design/icons';
 import type { DataGridRef } from '@oceanbase-odc/ob-react-data-grid';
 import {
@@ -168,6 +171,14 @@ interface IProps {
   showTrace?: boolean; // 是否展示trace功能
   showExecutePlan?: boolean;
   showPagination?: boolean;
+  /**
+   * 启用结果集按页取数（上一页/下一页重新查询并替换）
+   */
+  enablePageFetch?: boolean;
+  resultPageSize?: number;
+  resultPageIndex?: number;
+  hasNext?: boolean;
+  onPageFetch?: (pageSize: number, pageIndex: number) => void | Promise<void>;
   allowExport?: boolean; // 是否允许导出
   columns: ResultSetColumn[];
   /**
@@ -219,6 +230,11 @@ const DDLResultSet: React.FC<IProps> = function (props) {
     rows: originRows,
     columns,
     showPagination,
+    enablePageFetch = false,
+    resultPageSize,
+    resultPageIndex = 1,
+    hasNext,
+    onPageFetch,
     sqlStore,
     guideCacheStore,
     timer,
@@ -263,6 +279,10 @@ const DDLResultSet: React.FC<IProps> = function (props) {
    * 数据量限制
    */
   const [limit, setLimit] = useState(1000);
+  const resolvedPageSize =
+    resultPageSize ?? resolveResultSetPageSize(session?.params?.queryLimit);
+  const [pageSizeDraft, setPageSizeDraft] = useState(resolvedPageSize);
+  const [pageFetchLoading, setPageFetchLoading] = useState(false);
   /**
    * 表数据搜索
    */
@@ -300,6 +320,74 @@ const DDLResultSet: React.FC<IProps> = function (props) {
    * 是否正在提交中
    */
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    setPageSizeDraft(resolvedPageSize);
+  }, [resolvedPageSize]);
+
+  /**
+   * AC-005：存在未提交编辑（编辑态未确认/取消）时禁止翻页与改每页行数。
+   * 多结果集各自 isEditing，仅锁定当前结果集工具栏。
+   */
+  const dirtyEditLockTip = formatMessage({
+    id: 'odc.components.DDLResultSet.DirtyEditLockTip',
+    defaultMessage:
+      '存在未提交编辑，请先「确认修改」或「取消」后再翻页或修改每页行数'
+  });
+  const paginationLockedByDirtyEdit = !!isEditing || isSubmitting;
+
+  const warnDirtyEditLock = useCallback(() => {
+    message.warning(dirtyEditLockTip);
+  }, [dirtyEditLockTip]);
+
+  const doPageFetch = async (nextPageSize: number, nextPageIndex: number) => {
+    if (!onPageFetch || pageFetchLoading) {
+      return;
+    }
+    if (paginationLockedByDirtyEdit) {
+      warnDirtyEditLock();
+      return;
+    }
+    setPageFetchLoading(true);
+    try {
+      await onPageFetch(nextPageSize, nextPageIndex);
+    } finally {
+      setPageFetchLoading(false);
+    }
+  };
+
+  const applyPageSizeDraft = async () => {
+    if (paginationLockedByDirtyEdit) {
+      warnDirtyEditLock();
+      setPageSizeDraft(resolvedPageSize);
+      return;
+    }
+    const n = Number(pageSizeDraft);
+    if (
+      !Number.isFinite(n) ||
+      n < RESULT_SET_PAGE_SIZE_MIN ||
+      n > RESULT_SET_PAGE_SIZE_MAX
+    ) {
+      message.error(
+        formatMessage(
+          {
+            id: 'odc.components.DDLResultSet.PageSizeOutOfRange',
+            defaultMessage: '每页行数须在 {min}–{max} 之间'
+          },
+          {
+            min: RESULT_SET_PAGE_SIZE_MIN,
+            max: RESULT_SET_PAGE_SIZE_MAX
+          }
+        )
+      );
+      setPageSizeDraft(resolvedPageSize);
+      return;
+    }
+    if (n === resolvedPageSize) {
+      return;
+    }
+    await doPageFetch(n, 1);
+  };
 
   /**
    * 设置显示的columns，需要重新触发布局
@@ -481,9 +569,6 @@ const DDLResultSet: React.FC<IProps> = function (props) {
       gridRef.current?.addRows([row]);
     }
   }, [columns, rows, selectedCellRowsKey, gridRef]);
-  const scrollToTop = useCallback(() => {
-    gridRef.current?.scrollToRow(0);
-  }, [gridRef]);
   const handleExport = useCallback(() => {
     if (isDMSWorkbench()) {
       openDMSExportFromResultSet({
@@ -1388,26 +1473,93 @@ const DDLResultSet: React.FC<IProps> = function (props) {
     return buttons;
   };
 
-  // 分页按钮组
+  // 分页按钮组（AC-004：回退视口滚动；AC-005：脏编辑锁定翻页/改页大小）
   const getPaginationButtons = () => {
     if (!showPagination || !rows.length) return [];
+    if (!(enablePageFetch && onPageFetch)) return [];
+
+    const pageIndex = resultPageIndex || 1;
+    const rowStart = (pageIndex - 1) * resolvedPageSize + 1;
+    const rowEnd = rowStart + rows.length - 1;
+    const canPrev =
+      pageIndex > 1 && !pageFetchLoading && !paginationLockedByDirtyEdit;
+    // 末窗（本页行数 < 每页行数）必须禁用下一页；hasNext===false 亦禁
+    const canNext =
+      !pageFetchLoading &&
+      !paginationLockedByDirtyEdit &&
+      rows.length >= resolvedPageSize &&
+      hasNext !== false;
+    const pageSizeDisabled = pageFetchLoading || paginationLockedByDirtyEdit;
+
+    const pageSizeControl = (
+      <span
+        className={styles.pageFetchControl}
+        data-testid="resultset-page-size"
+        data-pagination-locked={paginationLockedByDirtyEdit ? 'true' : 'false'}
+      >
+        {formatMessage({
+          id: 'odc.components.DDLResultSet.PageSize',
+          defaultMessage: '每页行数'
+        })}
+        <BasicInputNumber
+          aria-label={formatMessage({
+            id: 'odc.components.DDLResultSet.PageSize',
+            defaultMessage: '每页行数'
+          })}
+          size="small"
+          min={RESULT_SET_PAGE_SIZE_MIN}
+          max={RESULT_SET_PAGE_SIZE_MAX}
+          precision={0}
+          disabled={pageSizeDisabled}
+          value={pageSizeDraft}
+          onChange={(v) => {
+            if (paginationLockedByDirtyEdit) {
+              warnDirtyEditLock();
+              return;
+            }
+            if (v === null || v === undefined || v === '') {
+              setPageSizeDraft(undefined as any);
+              return;
+            }
+            setPageSizeDraft(Number(v));
+          }}
+          onPressEnter={() => {
+            applyPageSizeDraft();
+          }}
+          onBlur={() => {
+            applyPageSizeDraft();
+          }}
+          style={{ width: 72, marginLeft: 8 }}
+        />
+      </span>
+    );
 
     return [
-      <ToolbarButton
-        key="back-to-start"
-        text={formatMessage({
-          id: 'odc.components.DDLResultSet.BackToStart',
-          defaultMessage: '回到开始'
-        })}
-        icon={
-          <VerticalRightOutlined
-            style={{
-              transform: 'rotate(90deg)'
-            }}
-          />
-        }
-        onClick={() => scrollToTop()}
-      />,
+      paginationLockedByDirtyEdit ? (
+        <BasicToolTip key="page-size" title={dirtyEditLockTip} placement="top">
+          {pageSizeControl}
+        </BasicToolTip>
+      ) : (
+        <React.Fragment key="page-size">{pageSizeControl}</React.Fragment>
+      ),
+      <span key="page-index" className={styles.pageFetchMeta}>
+        {formatMessage(
+          {
+            id: 'odc.components.DDLResultSet.CurrentPage',
+            defaultMessage: '第 {page} 页'
+          },
+          { page: pageIndex }
+        )}
+      </span>,
+      <span key="row-range" className={styles.pageFetchMeta}>
+        {formatMessage(
+          {
+            id: 'odc.components.DDLResultSet.RowRange',
+            defaultMessage: '行 {start}-{end}'
+          },
+          { start: rowStart, end: rowEnd }
+        )}
+      </span>,
       <ToolbarButton
         key="prev-page"
         text={formatMessage({
@@ -1415,8 +1567,16 @@ const DDLResultSet: React.FC<IProps> = function (props) {
           defaultMessage: '上一页'
         })}
         icon={<UpOutlined />}
+        // 露出文案：查看表数据页仅靠 tooltip 悬停时，pager 工具常匹配失败
+        isShowText={true}
+        data-testid="resultset-prev-page"
+        disabled={!canPrev}
         onClick={() => {
-          gridRef.current.scrollToPrevPage();
+          if (paginationLockedByDirtyEdit) {
+            warnDirtyEditLock();
+            return;
+          }
+          doPageFetch(resolvedPageSize, pageIndex - 1);
         }}
       />,
       <ToolbarButton
@@ -1426,22 +1586,16 @@ const DDLResultSet: React.FC<IProps> = function (props) {
           defaultMessage: '下一页'
         })}
         icon={<DownOutlined />}
-        onClick={() => gridRef.current.scrollToNextPage()}
-      />,
-      <ToolbarButton
-        key="jump-to-bottom"
-        text={formatMessage({
-          id: 'odc.components.DDLResultSet.JumpToTheBottom',
-          defaultMessage: '跳至底部'
-        })}
-        icon={
-          <VerticalLeftOutlined
-            style={{
-              transform: 'rotate(90deg)'
-            }}
-          />
-        }
-        onClick={() => gridRef.current.scrollToRow(rows.length - 1)}
+        isShowText={true}
+        data-testid="resultset-next-page"
+        disabled={!canNext}
+        onClick={() => {
+          if (paginationLockedByDirtyEdit) {
+            warnDirtyEditLock();
+            return;
+          }
+          doPageFetch(resolvedPageSize, pageIndex + 1);
+        }}
       />
     ];
   };
@@ -1499,12 +1653,13 @@ const DDLResultSet: React.FC<IProps> = function (props) {
         flexDirection: 'column'
       }}
     >
-      <Spin spinning={false}>
+      <Spin spinning={pageFetchLoading}>
         <Toolbar compact>
           <div className={styles.toolsLeft}>{renderAllButtonGroups()}</div>
           <div className={styles.toolsRight}>
             <span className={styles.limit}>
-              {isTableData || isViewData || isMvViewData || isShowLimit ? (
+              {!enablePageFetch &&
+              (isTableData || isViewData || isMvViewData || isShowLimit) ? (
                 <>
                   {formatMessage({
                     id: 'workspace.window.sql.limit',
@@ -1624,64 +1779,64 @@ const DDLResultSet: React.FC<IProps> = function (props) {
             ) : null}
           </div>
         </Toolbar>
-      </Spin>
-      <div className={styles.datagrid} ref={datagridContainerRef}>
-        <ResultContext.Provider
-          value={{
-            rowKey: '_rowIndex',
-            originColumns: columns,
-            originRows: rows,
-            sqlId,
-            sessionId,
-            isEditing,
-            downloadObjectData,
-            getDonwloadUrl,
-            session,
-            gridRef
-          }}
-        >
-          <EditableTable
-            ref={_editableRef}
-            key={sqlId}
-            gridRef={gridRef}
-            rowKey="_rowIndex"
-            minHeight={'100%'}
-            initialColumns={columnsWithDiscrete}
-            readonly={!isEditing}
-            bordered={false}
-            initialRows={rows}
-            enableRowRecord={false}
-            searchKey={searchKey}
-            onRowsChange={handleEditPropertyInCell}
-            onSelectChange={onSelectedChange}
-            getContextMenuConfig={getContextMenuConfig}
-            contextMenuRender={ResultSetContextMenu}
-            enableFrozenRow={true}
-            pasteFormatter={pasteFormatter}
-            onCopy={handleResultSetCopy}
-          />
-          <ColumnModeModal
-            visible={showColumnMode}
-            onClose={() => {
-              setShowColumnMode(false);
+        <div className={styles.datagrid} ref={datagridContainerRef}>
+          <ResultContext.Provider
+            value={{
+              rowKey: '_rowIndex',
+              originColumns: columns,
+              originRows: rows,
+              sqlId,
+              sessionId,
+              isEditing,
+              downloadObjectData,
+              getDonwloadUrl,
+              session,
+              gridRef
             }}
-            setSelectedRowIndex={setSelectedRowIndex}
-            columns={columnsToDisplay}
-            selectedRow={filterRows?.[filterRowIdx]}
-            currentIdx={filterRowIdx}
-            total={filterRows?.length}
-            useUniqueColumnName={useUniqueColumnName}
-          />
-        </ResultContext.Provider>
-      </div>
-      <StatusBar
-        recordCount={rows?.length}
-        fields={columnsToDisplay}
-        selectedColumnKeys={selectedCellColumnsKey}
-        columns={table?.columns}
-        dbTotalDurationMicroseconds={dbTotalDurationMicroseconds}
-        timer={timer}
-      />
+          >
+            <EditableTable
+              ref={_editableRef}
+              key={sqlId}
+              gridRef={gridRef}
+              rowKey="_rowIndex"
+              minHeight={'100%'}
+              initialColumns={columnsWithDiscrete}
+              readonly={!isEditing}
+              bordered={false}
+              initialRows={rows}
+              enableRowRecord={false}
+              searchKey={searchKey}
+              onRowsChange={handleEditPropertyInCell}
+              onSelectChange={onSelectedChange}
+              getContextMenuConfig={getContextMenuConfig}
+              contextMenuRender={ResultSetContextMenu}
+              enableFrozenRow={true}
+              pasteFormatter={pasteFormatter}
+              onCopy={handleResultSetCopy}
+            />
+            <ColumnModeModal
+              visible={showColumnMode}
+              onClose={() => {
+                setShowColumnMode(false);
+              }}
+              setSelectedRowIndex={setSelectedRowIndex}
+              columns={columnsToDisplay}
+              selectedRow={filterRows?.[filterRowIdx]}
+              currentIdx={filterRowIdx}
+              total={filterRows?.length}
+              useUniqueColumnName={useUniqueColumnName}
+            />
+          </ResultContext.Provider>
+        </div>
+        <StatusBar
+          recordCount={rows?.length}
+          fields={columnsToDisplay}
+          selectedColumnKeys={selectedCellColumnsKey}
+          columns={table?.columns}
+          dbTotalDurationMicroseconds={dbTotalDurationMicroseconds}
+          timer={timer}
+        />
+      </Spin>
     </div>
   );
 };

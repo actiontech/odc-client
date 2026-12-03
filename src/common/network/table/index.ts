@@ -129,16 +129,25 @@ export async function queryTableOrViewData(
   tableOrViewName: string,
   queryLimit: number,
   addRowID?: boolean,
-  sessionId?: string
+  sessionId?: string,
+  pageOpts?: { pageSize?: number; pageIndex?: number }
 ) {
   const sid = generateDatabaseSid(dbName, sessionId);
+  const pageSize = pageOpts?.pageSize;
+  const pageIndex = pageOpts?.pageIndex;
   const res = await request.post(
     `/api/v2/datasource/sessions/${sid}/queryData`,
     {
       data: {
         schemaName: dbName,
         tableOrViewName,
-        queryLimit,
+        queryLimit: pageSize ?? queryLimit,
+        ...(pageSize != null
+          ? {
+              pageSize,
+              pageIndex: pageIndex ?? 1
+            }
+          : null),
         addROWID: addRowID
       }
     }

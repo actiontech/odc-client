@@ -46,6 +46,7 @@ import SessionStore from '@/store/sessionManager/session';
 import type { SQLStore } from '@/store/sql';
 import { inject, observer } from 'mobx-react';
 import type { MenuInfo } from 'rc-menu/lib/interface';
+import { resolveResultSetPageSize } from '@/constant';
 import DDLResultSet from '../DDLResultSet';
 import { SqlExecuteResultStatusLabel } from './const';
 import DBPermissionTable from './DBPermissionTable';
@@ -646,6 +647,8 @@ const SQLResultSet: React.FC<IProps> = function (props) {
         className="tabs"
         activeKey={activeKey}
         tabBarGutter={0}
+        // 保留非激活结果集面板挂载：编辑缓冲在 DataGrid 本地，销毁会静默丢脏单元格（§5.1 / AC-005）。
+        // 各 set 的 pageSize/pageIndex/hasNext 已落盘；pageSizeDraft 经 useEffect 同步（AC-008）。
         tabBarExtraContent={
           hasUnmaskEntrypoint ? (
             <BasicButton
@@ -765,6 +768,24 @@ const SQLResultSet: React.FC<IProps> = function (props) {
                       showExplain={true}
                       showExecutePlan={session?.supportFeature.enableProfile}
                       showPagination={true}
+                      enablePageFetch={true}
+                      resultPageSize={
+                        set.pageSize ??
+                        resolveResultSetPageSize(session?.params?.queryLimit)
+                      }
+                      resultPageIndex={set.pageIndex ?? 1}
+                      hasNext={
+                        typeof set.hasNext === 'boolean'
+                          ? set.hasNext
+                          : (set.rows?.length ?? 0) >=
+                            (set.pageSize ??
+                              resolveResultSetPageSize(
+                                session?.params?.queryLimit
+                              ))
+                      }
+                      onPageFetch={(pageSize, pageIndex) =>
+                        ctx.handleRefreshResultSet(i, { pageSize, pageIndex })
+                      }
                       showTrace={session?.supportFeature?.enableSQLTrace}
                       onOpenExecutingDetailModal={onOpenExecutingDetailModal}
                       columns={set.columns}

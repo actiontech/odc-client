@@ -9,6 +9,10 @@ import { EStatus } from '@/d.ts';
 export interface IExecuteSQLParams {
   sql: string;
   queryLimit?: number;
+  /** 结果集按页取数：每页行数（1–2000） */
+  pageSize?: number;
+  /** 结果集按页取数：页码（从 1 起） */
+  pageIndex?: number;
   showTableColumnInfo?: boolean;
   continueExecutionOnError?: boolean;
   fullLinkTraceEnabled?: boolean;

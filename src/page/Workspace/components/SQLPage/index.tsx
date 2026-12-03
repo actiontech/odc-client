@@ -863,12 +863,16 @@ export class SQLPage extends Component<IProps, ISQLPageState> {
       );
     }
   };
-  public handleRefreshResultSet = async (resultSetIndex: number) => {
+  public handleRefreshResultSet = async (
+    resultSetIndex: number,
+    pageOpts?: { pageSize?: number; pageIndex?: number }
+  ) => {
     const { sqlStore, pageKey } = this.props;
     await sqlStore.refreshResultSet(
       pageKey,
       resultSetIndex,
-      this.getSession()?.sessionId
+      this.getSession()?.sessionId,
+      pageOpts
     );
     this.triggerTableLayout();
   };

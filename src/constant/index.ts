@@ -78,6 +78,19 @@ export const SQL_PAGE_RESULT_HEIGHT = 350;
 
 export const LOCK_RESULT_SET_COOKIE_KEY = 'LOCK_RESULT_SET_COOKIE'; // TODO: 布尔值图标
 
+/** 结果集按页取数：每页行数合法范围（与后端 RESULT_SET_PAGE_SIZE_* 对齐） */
+export const RESULT_SET_PAGE_SIZE_MIN = 1;
+export const RESULT_SET_PAGE_SIZE_MAX = 2000;
+
+export function resolveResultSetPageSize(queryLimit?: number): number {
+  const raw = Number(queryLimit);
+  const n = Number.isFinite(raw) && raw > 0 ? raw : 1000;
+  return Math.min(
+    Math.max(n, RESULT_SET_PAGE_SIZE_MIN),
+    RESULT_SET_PAGE_SIZE_MAX
+  );
+}
+
 export const fieldIconMap = {
   [ColumnShowType.BOOLEAN]: binarySvg,
   [ColumnShowType.NUMERIC]: numberSvg,

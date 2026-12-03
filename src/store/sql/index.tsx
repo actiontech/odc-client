@@ -17,6 +17,7 @@
 import { generateDatabaseSid } from '@/common/network/pathUtil';
 import { executeSQL, stopExec } from '@/common/network/sql';
 import { executePL } from '@/common/network/sql/executePL';
+import { resolveResultSetPageSize } from '@/constant';
 import { PLType } from '@/constant/plType';
 import {
   ConnectionMode,
@@ -254,14 +255,29 @@ export class SQLStore {
           const resultSet = this.resultSets.get(pageKey);
           if (resultSet) {
             const lockedResultSets = resultSet.filter((r) => r.locked); // @ts-ignore
+            const defaultPageSize = resolveResultSetPageSize(
+              session?.params?.queryLimit
+            );
             const generatedResultSets = generateResultSetColumns(
               info.results,
               session?.connection?.dialectType
-            )?.map((set) => ({
-              ...set,
-              sessionId,
-              requestId: set.requestId || info?.task?.requestId
-            }));
+            )?.map((set) => {
+              const resolvedPageSize = set.pageSize ?? defaultPageSize;
+              const resolvedPageIndex = set.pageIndex ?? 1;
+              const rowCount = set.rows?.length ?? 0;
+              return {
+                ...set,
+                sessionId,
+                requestId: set.requestId || info?.task?.requestId,
+                // 每个结果集各自记住页码与每页行数（AC-008）
+                pageSize: resolvedPageSize,
+                pageIndex: resolvedPageIndex,
+                hasNext:
+                  typeof set.hasNext === 'boolean'
+                    ? set.hasNext
+                    : rowCount >= resolvedPageSize
+              };
+            });
             this.resultSets.set(pageKey, [
               ...lockedResultSets,
               this.getLogTab(info),
@@ -315,10 +331,13 @@ export class SQLStore {
 
       let isFirstTime = true;
 
+      const pageSize = resolveResultSetPageSize(session?.params.queryLimit);
       const res = await executeSQL(
         {
           sql,
           queryLimit: session?.params.queryLimit || undefined,
+          pageSize,
+          pageIndex: 1,
           showTableColumnInfo,
           continueExecutionOnError,
           fullLinkTraceEnabled,
@@ -569,20 +588,29 @@ export class SQLStore {
   public async refreshResultSet(
     pageKey: string,
     resultSetIndex: number,
-    sessionId: string
+    sessionId: string,
+    pageOpts?: { pageSize?: number; pageIndex?: number }
   ) {
     const resultSet = this.resultSets.get(pageKey);
     const session = sessionManager.sessionMap.get(sessionId);
 
     if (resultSet) {
       const target = resultSet[resultSetIndex];
+      const pageSize =
+        pageOpts?.pageSize ??
+        target.pageSize ??
+        resolveResultSetPageSize(session?.params?.queryLimit);
+      const pageIndex = pageOpts?.pageIndex ?? target.pageIndex ?? 1;
       const record = await executeSQL(
         {
           sql: target.originSql,
-          queryLimit: session?.params?.queryLimit
+          queryLimit: session?.params?.queryLimit,
+          pageSize,
+          pageIndex
         },
         session?.sessionId,
-        session?.database?.dbName
+        session?.database?.dbName,
+        false
       );
       if (record?.invalid) {
         return;
@@ -607,12 +635,27 @@ export class SQLStore {
       ];
       // 在结果集中重新执行 SQL 肯定只有一条
 
+      const nextSet = generateResultSetColumns(
+        record.executeResult,
+        session?.connection?.dialectType,
+        target.uniqKey
+      )?.[0];
+      if (!nextSet) {
+        return;
+      }
+      const resolvedPageSize = nextSet.pageSize ?? pageSize;
+      const resolvedPageIndex = nextSet.pageIndex ?? pageIndex;
+      const rowCount = nextSet.rows?.length ?? 0;
       resultSet[resultSetIndex] = {
-        ...generateResultSetColumns(
-          record.executeResult,
-          session?.connection?.dialectType,
-          target.uniqKey
-        )[0]
+        ...nextSet,
+        originSql: target.originSql,
+        locked: target.locked,
+        pageSize: resolvedPageSize,
+        pageIndex: resolvedPageIndex,
+        hasNext:
+          typeof nextSet.hasNext === 'boolean'
+            ? nextSet.hasNext
+            : rowCount >= resolvedPageSize
       };
       this.resultSets.set(pageKey, clone(resultSet));
     }
