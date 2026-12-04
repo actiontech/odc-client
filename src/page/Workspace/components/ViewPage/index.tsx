@@ -82,6 +82,10 @@ interface IViewPageState {
 
   dataLoading: boolean;
   resultSet: IResultSet;
+  pageIndex: number;
+  pageSize: number;
+  hasNext: boolean;
+  pageable: boolean;
 
   // 表结构变更
   showViewExecuteSQLModal: boolean;
@@ -119,6 +123,10 @@ class ViewPage extends Component<
 
     dataLoading: false,
     resultSet: null,
+    pageIndex: 1,
+    pageSize: 1000,
+    hasNext: false,
+    pageable: true,
 
     showViewExecuteSQLModal: false,
     executeViewLoading: false,
@@ -324,16 +332,24 @@ class ViewPage extends Component<
   public reloadViewData = async (
     viewName: string,
     keepInitialSQL: boolean = false,
-    limit: number = 1000
+    limit?: number,
+    pageIndex: number = 1
   ) => {
+    const pageSize =
+      limit ??
+      this.state.pageSize ??
+      this.props.session?.params?.queryLimit ??
+      1000;
+    const queryOffset = Math.max(0, (pageIndex - 1) * pageSize);
     this.setState({ dataLoading: true });
     try {
       const viewData = await queryTableOrViewData(
         this.props.session?.odcDatabase?.name,
         viewName,
-        limit,
+        pageSize,
         false,
-        this.props.session?.sessionId
+        this.props.session?.sessionId,
+        queryOffset
       );
       if (viewData?.track) {
         notification.error(viewData);
@@ -344,8 +360,16 @@ class ViewPage extends Component<
         )?.[0];
 
         if (resultSet) {
+          const hasNext =
+            typeof viewData?.hasNext === 'boolean'
+              ? viewData.hasNext
+              : (resultSet.rows?.length ?? 0) >= pageSize;
           this.setState({
-            resultSet
+            resultSet,
+            pageIndex,
+            pageSize,
+            hasNext,
+            pageable: viewData?.pageable !== false
           });
         }
       }
@@ -388,8 +412,18 @@ class ViewPage extends Component<
       session,
       sessionManagerStore
     } = this.props;
-    const { topTab, propsTab, view, dataLoading, resultSet, formated } =
-      this.state;
+    const {
+      topTab,
+      propsTab,
+      view,
+      dataLoading,
+      resultSet,
+      formated,
+      pageIndex,
+      pageSize,
+      hasNext,
+      pageable
+    } = this.state;
 
     return (
       view && (
@@ -557,8 +591,29 @@ class ViewPage extends Component<
                           resultHeight={`calc(100vh - ${
                             GLOBAL_HEADER_HEIGHT + TABBAR_HEIGHT + 46 + 1
                           }px)`}
+                          pageIndex={pageIndex}
+                          pageSize={pageSize}
+                          hasNext={hasNext}
+                          pageable={pageable}
+                          pageLoading={dataLoading}
+                          onPageChange={async (nextPageIndex, nextPageSize) => {
+                            await this.reloadViewData(
+                              viewName,
+                              false,
+                              nextPageSize,
+                              nextPageIndex
+                            );
+                          }}
+                          onPageSizeChange={async (nextPageSize) => {
+                            await this.reloadViewData(
+                              viewName,
+                              false,
+                              nextPageSize,
+                              1
+                            );
+                          }}
                           onRefresh={(limit) =>
-                            this.reloadViewData(viewName, false, limit)
+                            this.reloadViewData(viewName, false, limit, 1)
                           }
                           onExport={(limitToExport) => {
                             this.setState({

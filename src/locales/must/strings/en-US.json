@@ -356,6 +356,7 @@
   "odc.component.Exception.typeConfig.SorryThePageYouVisited": "Sorry, the page you tried to access does not exist.",
   "odc.components.PLDebugResultSet.CompilationFailed": "Compilation failed",
   "odc.components.DDLResultSet.PreviousPage": "Previous",
+  "odc.components.DDLResultSet.EditGuardPaginationTip": "Confirm or cancel your edits before changing pages or page size",
   "odc.component.TaskDetailDrawer.TaskInfo.LineBreakSymbol": "Line Break",
   "odc.EditorToolBar.actions.pl.SingleStepExecution": "Step Over",
   "odc.components.PLDebugResultSet.Time": "Time",

@@ -357,6 +357,7 @@
   "odc.component.Exception.typeConfig.SorryThePageYouVisited": "抱歉，你访问的页面不存在",
   "odc.components.PLDebugResultSet.CompilationFailed": "编译失败",
   "odc.components.DDLResultSet.PreviousPage": "上一页",
+  "odc.components.DDLResultSet.EditGuardPaginationTip": "请先确认修改或取消后再翻页或修改每页行数",
   "odc.component.TaskDetailDrawer.TaskInfo.LineBreakSymbol": "换行符号：",
   "odc.EditorToolBar.actions.pl.SingleStepExecution": "单步执行",
   "odc.components.PLDebugResultSet.Time": "时间",

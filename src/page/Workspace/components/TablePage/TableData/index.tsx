@@ -77,10 +77,15 @@ class TableData extends React.Component<
     status: EStatus;
     hasExecuted: boolean;
     allowExport?: boolean;
+    pageIndex: number;
+    pageSize: number;
+    hasNext: boolean;
+    pageable: boolean;
   }
 > {
   constructor(props) {
     super(props);
+    const defaultPageSize = props.session?.params?.queryLimit || 1000;
     this.state = {
       dataLoading: false,
       isEditing: false,
@@ -92,7 +97,11 @@ class TableData extends React.Component<
       lintResultSet: null,
       status: null,
       hasExecuted: false,
-      allowExport: true
+      allowExport: true,
+      pageIndex: 1,
+      pageSize: defaultPageSize,
+      hasNext: false,
+      pageable: true
     };
   }
 
@@ -117,9 +126,13 @@ class TableData extends React.Component<
   public reloadTableData = async (
     tableName: string,
     keepInitialSQL: boolean = false,
-    limit: number = 1000
+    limit?: number,
+    pageIndex: number = 1
   ) => {
     const { table, session } = this.props;
+    const pageSize =
+      limit ?? this.state.pageSize ?? session?.params?.queryLimit ?? 1000;
+    const queryOffset = Math.max(0, (pageIndex - 1) * pageSize);
 
     if (!tableName || !table?.columns?.length) {
       return;
@@ -133,14 +146,16 @@ class TableData extends React.Component<
       const data = await queryTableOrViewData(
         session?.database?.dbName,
         tableName,
-        limit,
+        pageSize,
         session.supportFeature.enableRowId,
-        session?.sessionId
+        session?.sessionId,
+        queryOffset
       );
       if (data?.status !== ISqlExecuteResultStatus.SUCCESS && data?.track) {
         notification.error({
           track: data?.track
         });
+        return;
       }
       let resultSet = generateResultSetColumns(
         [data],
@@ -148,13 +163,23 @@ class TableData extends React.Component<
       )?.[0];
       if (resultSet) {
         this._resultSetKey = generateUniqKey();
+        const hasNext =
+          typeof data?.hasNext === 'boolean'
+            ? data.hasNext
+            : (resultSet.rows?.length ?? 0) >= pageSize;
         this.setState({
-          resultSet
+          resultSet,
+          pageIndex,
+          pageSize,
+          hasNext,
+          pageable: data?.pageable !== false,
+          allowExport: data?.allowExport ?? true
+        });
+      } else {
+        this.setState({
+          allowExport: data?.allowExport ?? true
         });
       }
-      this.setState({
-        allowExport: data?.allowExport ?? true // 当data.allowExport为null或undefined时赋值为true，即默认为允许导出
-      });
     } catch (e) {
       console.error(e);
     } finally {
@@ -417,7 +442,11 @@ class TableData extends React.Component<
       isEditing,
       lintResultSet,
       status,
-      allowExport
+      allowExport,
+      pageIndex,
+      pageSize,
+      hasNext,
+      pageable
     } = this.state;
 
     return (
@@ -454,7 +483,25 @@ class TableData extends React.Component<
             useUniqueColumnName={true}
             rows={resultSet.rows}
             resultHeight={`100%`}
-            onRefresh={(limit) => this.reloadTableData(tableName, false, limit)}
+            pageIndex={pageIndex}
+            pageSize={pageSize}
+            hasNext={hasNext}
+            pageable={pageable}
+            pageLoading={dataLoading}
+            onPageChange={async (nextPageIndex, nextPageSize) => {
+              await this.reloadTableData(
+                tableName,
+                false,
+                nextPageSize,
+                nextPageIndex
+              );
+            }}
+            onPageSizeChange={async (nextPageSize) => {
+              await this.reloadTableData(tableName, false, nextPageSize, 1);
+            }}
+            onRefresh={(limit) =>
+              this.reloadTableData(tableName, false, limit, 1)
+            }
             onExport={(limitToExport) => {
               this.setState({
                 limitToExport

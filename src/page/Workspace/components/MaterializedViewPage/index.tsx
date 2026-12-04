@@ -78,6 +78,12 @@ const MaterializedViewPage = inject(
     const [propsTab, setPropsTab] = useState(PropsTab.INFO);
     const [dataLoading, setDataLoading] = useState<boolean>(false);
     const [resultSet, setResultSet] = useState<IResultSet>();
+    const [pageIndex, setPageIndex] = useState(1);
+    const [pageSize, setPageSize] = useState(
+      session?.params?.queryLimit || 1000
+    );
+    const [hasNext, setHasNext] = useState(false);
+    const [pageable, setPageable] = useState(true);
     const executeRef = useRef<{
       showExecuteModal: (
         sql: any,
@@ -124,26 +130,39 @@ const MaterializedViewPage = inject(
 
     const reloadMaterializedViewData = async (
       materializedViewName: string,
-      limit: number = 1000
+      limit?: number,
+      nextPageIndex: number = 1
     ) => {
+      const nextPageSize =
+        limit ?? pageSize ?? session?.params?.queryLimit ?? 1000;
+      const queryOffset = Math.max(0, (nextPageIndex - 1) * nextPageSize);
       setDataLoading(true);
       try {
         const viewData = await queryTableOrViewData(
           session?.odcDatabase?.name,
           materializedViewName,
-          limit,
+          nextPageSize,
           false,
-          session?.sessionId
+          session?.sessionId,
+          queryOffset
         );
         if (viewData?.track) {
           notification.error(viewData);
         } else {
-          const resultSet = generateResultSetColumns(
+          const nextResultSet = generateResultSetColumns(
             [viewData],
             session?.connection?.dialectType
           )?.[0];
-          if (resultSet) {
-            setResultSet(resultSet);
+          if (nextResultSet) {
+            const nextHasNext =
+              typeof viewData?.hasNext === 'boolean'
+                ? viewData.hasNext
+                : (nextResultSet.rows?.length ?? 0) >= nextPageSize;
+            setResultSet(nextResultSet);
+            setPageIndex(nextPageIndex);
+            setPageSize(nextPageSize);
+            setHasNext(nextHasNext);
+            setPageable(viewData?.pageable !== false);
           }
         }
       } catch (error) {
@@ -324,10 +343,30 @@ const MaterializedViewPage = inject(
                           resultHeight={`calc(100vh - ${
                             GLOBAL_HEADER_HEIGHT + TABBAR_HEIGHT + 46 + 1
                           }px)`}
+                          pageIndex={pageIndex}
+                          pageSize={pageSize}
+                          hasNext={hasNext}
+                          pageable={pageable}
+                          pageLoading={dataLoading}
+                          onPageChange={async (nextPageIndex, nextPageSize) => {
+                            await reloadMaterializedViewData(
+                              materializedView?.info?.name,
+                              nextPageSize,
+                              nextPageIndex
+                            );
+                          }}
+                          onPageSizeChange={async (nextPageSize) => {
+                            await reloadMaterializedViewData(
+                              materializedView?.info?.name,
+                              nextPageSize,
+                              1
+                            );
+                          }}
                           onRefresh={(limit) =>
                             reloadMaterializedViewData(
                               materializedView?.info?.name,
-                              limit
+                              limit,
+                              1
                             )
                           }
                           onExport={(limitToExport) => {
