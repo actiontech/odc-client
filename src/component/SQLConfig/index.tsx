@@ -43,9 +43,16 @@ const SQLConfig: React.FC<IProps> = function (props) {
   const [visible, setVisible] = useState(false);
   const [showMaxLimit, setShowMaxLimit] = useState(false);
   const queryLimit = session?.params?.queryLimit;
-  const maxQueryLimit = Number(
+  const orgMaxQueryLimit = Number(
     setting.getSpaceConfigByKey('odc.sqlexecute.default.maxQueryLimit')
   );
+  const sessionMaxQueryLimit = session?.params?.maxQueryLimit;
+  // 有效上限优先会话 maxQueryLimit（已合并规则集 ‖ 组织上限）；未就绪时回退组织配置
+  const maxQueryLimit =
+    sessionMaxQueryLimit != null &&
+    sessionMaxQueryLimit !== Number.MAX_SAFE_INTEGER
+      ? Number(sessionMaxQueryLimit)
+      : orgMaxQueryLimit;
   const tableColumnInfoVisible = session?.params.tableColumnInfoVisible;
   const fullLinkTraceEnabled = session?.params.fullLinkTraceEnabled;
   const continueExecutionOnError = session?.params.continueExecutionOnError;

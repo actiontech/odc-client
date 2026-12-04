@@ -9,6 +9,8 @@ import { EStatus } from '@/d.ts';
 export interface IExecuteSQLParams {
   sql: string;
   queryLimit?: number;
+  /** 起始偏移（0-based）；第 N 页 → (N-1)*queryLimit */
+  queryOffset?: number;
   showTableColumnInfo?: boolean;
   continueExecutionOnError?: boolean;
   fullLinkTraceEnabled?: boolean;

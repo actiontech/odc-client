@@ -31,6 +31,7 @@ import {
   ISQLExplainTreeNode
 } from '@/d.ts';
 import { formatMessage } from '@/util/intl';
+import notification from '@/util/notification';
 import request from '@/util/request';
 import { generateUniqKey } from '@/util/utils';
 import { message } from 'antd';
@@ -254,13 +255,23 @@ export class SQLStore {
           const resultSet = this.resultSets.get(pageKey);
           if (resultSet) {
             const lockedResultSets = resultSet.filter((r) => r.locked); // @ts-ignore
+            const defaultPageSize = session?.params?.queryLimit || 1000;
             const generatedResultSets = generateResultSetColumns(
               info.results,
               session?.connection?.dialectType
             )?.map((set) => ({
               ...set,
               sessionId,
-              requestId: set.requestId || info?.task?.requestId
+              requestId: set.requestId || info?.task?.requestId,
+              pageIndex: 1,
+              pageSize: set.queryLimit ?? defaultPageSize,
+              queryOffset: set.queryOffset ?? 0,
+              hasNext:
+                typeof set.hasNext === 'boolean'
+                  ? set.hasNext
+                  : (set.rows?.length ?? 0) >=
+                    (set.queryLimit ?? defaultPageSize),
+              pageable: set.pageable !== false
             }));
             this.resultSets.set(pageKey, [
               ...lockedResultSets,
@@ -319,6 +330,7 @@ export class SQLStore {
         {
           sql,
           queryLimit: session?.params.queryLimit || undefined,
+          queryOffset: 0,
           showTableColumnInfo,
           continueExecutionOnError,
           fullLinkTraceEnabled,
@@ -569,23 +581,42 @@ export class SQLStore {
   public async refreshResultSet(
     pageKey: string,
     resultSetIndex: number,
-    sessionId: string
+    sessionId: string,
+    opts?: {
+      queryLimit?: number;
+      queryOffset?: number;
+      pageIndex?: number;
+    }
   ) {
     const resultSet = this.resultSets.get(pageKey);
     const session = sessionManager.sessionMap.get(sessionId);
 
     if (resultSet) {
       const target = resultSet[resultSetIndex];
+      const pageSize =
+        opts?.queryLimit ??
+        target.pageSize ??
+        session?.params?.queryLimit ??
+        1000;
+      const pageIndex = opts?.pageIndex ?? target.pageIndex ?? 1;
+      const queryOffset =
+        opts?.queryOffset ?? Math.max(0, (pageIndex - 1) * pageSize);
       const record = await executeSQL(
         {
           sql: target.originSql,
-          queryLimit: session?.params?.queryLimit
+          queryLimit: pageSize,
+          queryOffset,
+          split: false,
+          addROWID:
+            setting.configurations?.[
+              'odc.sqlexecute.default.addInternalRowId'
+            ] === 'true' && session?.supportFeature?.enableRowId
         },
         session?.sessionId,
         session?.database?.dbName
       );
       if (record?.invalid) {
-        return;
+        return false;
       }
       if (!record?.executeResult?.length) {
         message.error(
@@ -594,8 +625,11 @@ export class SQLStore {
             defaultMessage: '无法获得 SQL 执行记录'
           })
         );
-        return;
+        return false;
       } // 加入历史记录
+
+      // 翻页失败门闩需在 reverse 前取样（reverse 会原地改序）
+      const executeItem = record.executeResult[0];
 
       this.records = [
         ...record?.executeResult?.reverse().map((result) => {
@@ -607,15 +641,48 @@ export class SQLStore {
       ];
       // 在结果集中重新执行 SQL 肯定只有一条
 
+      // S4 §10.5 / 对齐 TableData.reloadTableData：失败保留当前页 rows/pageIndex
+      if (executeItem?.status !== ISqlExecuteResultStatus.SUCCESS) {
+        if (executeItem?.track) {
+          notification.error({
+            track: executeItem.track
+          });
+        } else {
+          message.error(
+            formatMessage({
+              id: 'workspace.window.sql.record.empty',
+              defaultMessage: '无法获得 SQL 执行记录'
+            })
+          );
+        }
+        return false;
+      }
+
+      const refreshed = generateResultSetColumns(
+        record.executeResult,
+        session?.connection?.dialectType,
+        target.uniqKey
+      )?.[0];
+      if (!refreshed) {
+        return false;
+      }
+      const hasNext =
+        typeof refreshed.hasNext === 'boolean'
+          ? refreshed.hasNext
+          : (refreshed.rows?.length ?? 0) >= pageSize;
       resultSet[resultSetIndex] = {
-        ...generateResultSetColumns(
-          record.executeResult,
-          session?.connection?.dialectType,
-          target.uniqKey
-        )[0]
+        ...refreshed,
+        pageIndex,
+        pageSize,
+        queryOffset: refreshed.queryOffset ?? queryOffset,
+        hasNext,
+        pageable: refreshed.pageable !== false,
+        locked: target.locked
       };
       this.resultSets.set(pageKey, clone(resultSet));
+      return true;
     }
+    return false;
   }
 
   @action

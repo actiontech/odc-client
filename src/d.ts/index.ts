@@ -1096,6 +1096,10 @@ export interface IResultSet extends Partial<ISqlExecuteResult> {
   initialSql: string;
   /** 用户输入的SQL，用来判断编辑的时候使用 */
   originSql?: string;
+  /** 产品页码，从 1 起（S3 按页取数） */
+  pageIndex?: number;
+  /** 本页行数 / 请求 queryLimit */
+  pageSize?: number;
   // 是否锁定
   locked?: boolean;
   // 是否支持编辑
@@ -1741,6 +1745,14 @@ export interface ISqlExecuteResult {
   rows?: string[][];
   status: ISqlExecuteResultStatus;
   total?: number;
+  /** 本页是否可能还有下一页（S3） */
+  hasNext?: boolean;
+  /** 本结果集是否支持按窗口翻页（S3/S4） */
+  pageable?: boolean;
+  /** 本次生效偏移回显（可选） */
+  queryOffset?: number;
+  /** 本次 pageSize 回显（可选） */
+  queryLimit?: number;
   // 是否含有告警信息
   statementWarnings: string;
   track?: string;

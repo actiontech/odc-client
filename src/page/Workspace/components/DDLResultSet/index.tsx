@@ -64,9 +64,7 @@ import Icon, {
   MinusOutlined,
   PlusOutlined,
   SyncOutlined,
-  UpOutlined,
-  VerticalLeftOutlined,
-  VerticalRightOutlined
+  UpOutlined
 } from '@ant-design/icons';
 import type { DataGridRef } from '@oceanbase-odc/ob-react-data-grid';
 import {
@@ -131,6 +129,8 @@ const ToolbarDivider = Toolbar.Divider;
 
 const { Link } = Typography;
 export const DATASET_INDEX_KEY = '_datasetIdx';
+/** 工作台结果集「每页行数」产品封顶（S2/S3） */
+export const RESULTSET_PAGE_SIZE_MAX = 2000;
 const ExpainSvg = icon.EXPAIN;
 export enum ColumnOrder {
   ASC = 'ASC',
@@ -190,7 +190,21 @@ interface IProps {
    * db 查询耗时
    */
   dbTotalDurationMicroseconds?: number;
+  /** 当前页码（从 1）；受控 */
+  pageIndex?: number;
+  /** 当前每页行数（受控，与请求 queryLimit 一致） */
+  pageSize?: number;
+  /** 是否可能还有下一页 */
+  hasNext?: boolean;
+  /** 是否支持按窗口翻页；默认 true */
+  pageable?: boolean;
+  /** 翻页 / 改每页行数请求中 */
+  pageLoading?: boolean;
   onRefresh?: (limit: number) => void;
+  /** 翻到指定页（pageIndex 从 1）；成功后由父组件整页替换 rows */
+  onPageChange?: (pageIndex: number, pageSize: number) => void | Promise<void>;
+  /** 确认每页行数后重置到第 1 页 */
+  onPageSizeChange?: (pageSize: number) => void | Promise<void>;
   onSubmitRows?: (
     newRows,
     limit: number,
@@ -240,6 +254,8 @@ const DDLResultSet: React.FC<IProps> = function (props) {
     traceEmptyReason = '',
     onUpdateEditing,
     onRefresh,
+    onPageChange,
+    onPageSizeChange,
     onShowExecuteDetail,
     onShowTrace,
     onExport,
@@ -248,21 +264,34 @@ const DDLResultSet: React.FC<IProps> = function (props) {
     traceId,
     onOpenExecutingDetailModal,
     originSql,
-    isExternalTable
+    isExternalTable,
+    pageIndex: controlledPageIndex,
+    pageSize: controlledPageSize,
+    hasNext: controlledHasNext,
+    pageable: controlledPageable = true,
+    pageLoading = false
   } = props;
   const sessionId = session?.sessionId;
   const obVersion = session?.params?.obVersion;
   const isMongo = isMongoDBSession(session);
   const update = useUpdate();
+  const defaultPageSize = session?.params?.queryLimit || 1000;
+  const maxPageSize = Math.min(
+    RESULTSET_PAGE_SIZE_MAX,
+    session?.params?.maxQueryLimit || RESULTSET_PAGE_SIZE_MAX
+  );
 
   /**
    * 编辑中的rows
    */
   const [editRows, setEditRows] = useState(null);
   /**
-   * 数据量限制
+   * 每页行数（即请求 queryLimit）
    */
-  const [limit, setLimit] = useState(1000);
+  const [limit, setLimit] = useState(defaultPageSize);
+  const confirmedLimitRef = useRef(defaultPageSize);
+  const [localPageFetching, setLocalPageFetching] = useState(false);
+  const isPageBusy = pageLoading || localPageFetching;
   /**
    * 表数据搜索
    */
@@ -481,9 +510,101 @@ const DDLResultSet: React.FC<IProps> = function (props) {
       gridRef.current?.addRows([row]);
     }
   }, [columns, rows, selectedCellRowsKey, gridRef]);
-  const scrollToTop = useCallback(() => {
-    gridRef.current?.scrollToRow(0);
-  }, [gridRef]);
+  useEffect(() => {
+    if (controlledPageSize && controlledPageSize > 0) {
+      setLimit(controlledPageSize);
+      confirmedLimitRef.current = controlledPageSize;
+      return;
+    }
+    if (session?.params?.queryLimit) {
+      setLimit((prev) =>
+        prev === 1000 || !prev ? session.params.queryLimit : prev
+      );
+    }
+  }, [controlledPageSize, session?.params?.queryLimit]);
+
+  const pageIndex = controlledPageIndex ?? 1;
+  const effectivePageSize = limit || controlledPageSize || defaultPageSize;
+  const queryOffset = Math.max(0, (pageIndex - 1) * effectivePageSize);
+  const hasNext =
+    typeof controlledHasNext === 'boolean'
+      ? controlledHasNext
+      : rows.length >= effectivePageSize;
+  const pageable = controlledPageable !== false;
+  const rowRangeText =
+    rows.length > 0 ? `${queryOffset + 1}-${queryOffset + rows.length}` : '';
+
+  const editGuardTip = formatMessage({
+    id: 'odc.components.DDLResultSet.EditGuardPaginationTip',
+    defaultMessage: '请先确认修改或取消后再翻页或修改每页行数'
+  });
+
+  const confirmPageSize = useCallback(async () => {
+    // S4 §10.2：编辑态禁止改每页行数（含回车/失焦），禁止静默丢编辑
+    if (isEditing) {
+      return;
+    }
+    const nextSize = Number(limit) || 0;
+    if (nextSize < 1 || nextSize > maxPageSize) {
+      message.warning(
+        formatMessage(
+          {
+            id: 'odc.components.DDLResultSet.PageSizeOutOfRange',
+            defaultMessage: '每页行数须在 1–{max} 之间'
+          },
+          { max: maxPageSize }
+        )
+      );
+      setLimit(confirmedLimitRef.current);
+      return;
+    }
+    if (isPageBusy) {
+      return;
+    }
+    if (
+      nextSize === confirmedLimitRef.current &&
+      (controlledPageIndex ?? 1) === 1
+    ) {
+      return;
+    }
+    setLocalPageFetching(true);
+    try {
+      if (onPageSizeChange) {
+        await onPageSizeChange(nextSize);
+      } else if (onRefresh) {
+        await onRefresh(nextSize);
+      }
+      confirmedLimitRef.current = nextSize;
+    } finally {
+      setLocalPageFetching(false);
+    }
+  }, [
+    isEditing,
+    limit,
+    maxPageSize,
+    isPageBusy,
+    onPageSizeChange,
+    onRefresh,
+    controlledPageIndex
+  ]);
+
+  const goToPage = useCallback(
+    async (nextPageIndex: number) => {
+      // S4 §10.2：编辑态禁止翻页请求
+      if (!onPageChange || isPageBusy || isEditing) {
+        return;
+      }
+      const pageSize = limit || defaultPageSize;
+      setLocalPageFetching(true);
+      try {
+        await onPageChange(nextPageIndex, pageSize);
+      } finally {
+        setLocalPageFetching(false);
+      }
+    },
+    [onPageChange, isPageBusy, isEditing, limit, defaultPageSize]
+  );
+
   const handleExport = useCallback(() => {
     if (isDMSWorkbench()) {
       openDMSExportFromResultSet({
@@ -1388,61 +1509,89 @@ const DDLResultSet: React.FC<IProps> = function (props) {
     return buttons;
   };
 
-  // 分页按钮组
+  // 分页按钮组：按页取数（上一页 / 页码区间 / 下一页）；无 onPageChange 时不展示（避免残留滚动语义）
+  // S4 §10.2：isEditing 时禁用翻页并提示，禁止「丢弃并翻页」
   const getPaginationButtons = () => {
-    if (!showPagination || !rows.length) return [];
+    if (!showPagination || !rows.length || !onPageChange) return [];
+
+    const prevDisabled = pageIndex <= 1 || isPageBusy || isEditing;
+    const nextDisabled =
+      isEditing ||
+      !hasNext ||
+      !pageable ||
+      isPageBusy ||
+      rows.length < effectivePageSize;
+
+    // 分页导航不用 ToolbarButton（其 BasicToolTip 会包 ant-space，
+    // PW 工具 xpath 命中 ant-space-item 后 isDisabled() 误判为可用）。
+    // 使用可被 aria-disabled / ant-btn-disabled 直接识别的包装节点。
+    const pageNavButton = (
+      key: string,
+      disabled: boolean,
+      label: string,
+      icon: React.ReactNode,
+      onClick: () => void
+    ) => (
+      <div
+        key={key}
+        className={`basic-tooltips-wrapper css-odc-page-nav${
+          disabled ? ' ant-btn-disabled' : ''
+        }`}
+        role="button"
+        {...(disabled
+          ? { 'aria-disabled': 'true', disabled: true }
+          : { 'aria-disabled': 'false' })}
+        title={isEditing ? editGuardTip : label}
+        onClick={() => {
+          if (!disabled) {
+            onClick();
+          }
+        }}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '0 6px',
+          cursor: disabled ? 'not-allowed' : 'pointer',
+          opacity: disabled ? 0.45 : 1,
+          pointerEvents: disabled ? 'none' : 'auto'
+        }}
+      >
+        {icon}
+      </div>
+    );
 
     return [
-      <ToolbarButton
-        key="back-to-start"
-        text={formatMessage({
-          id: 'odc.components.DDLResultSet.BackToStart',
-          defaultMessage: '回到开始'
-        })}
-        icon={
-          <VerticalRightOutlined
-            style={{
-              transform: 'rotate(90deg)'
-            }}
-          />
-        }
-        onClick={() => scrollToTop()}
-      />,
-      <ToolbarButton
-        key="prev-page"
-        text={formatMessage({
+      pageNavButton(
+        'prev-page',
+        prevDisabled,
+        formatMessage({
           id: 'odc.components.DDLResultSet.PreviousPage',
           defaultMessage: '上一页'
-        })}
-        icon={<UpOutlined />}
-        onClick={() => {
-          gridRef.current.scrollToPrevPage();
-        }}
-      />,
-      <ToolbarButton
-        key="next-page"
-        text={formatMessage({
+        }),
+        <UpOutlined />,
+        () => goToPage(pageIndex - 1)
+      ),
+      <span key="page-meta" className={styles.pagination}>
+        {formatMessage(
+          {
+            id: 'odc.components.DDLResultSet.PageIndexLabel',
+            defaultMessage: '第 {page} 页'
+          },
+          { page: pageIndex }
+        )}
+        {rowRangeText ? ` ${rowRangeText}` : ''}
+      </span>,
+      pageNavButton(
+        'next-page',
+        nextDisabled,
+        formatMessage({
           id: 'odc.components.DDLResultSet.NextPage',
           defaultMessage: '下一页'
-        })}
-        icon={<DownOutlined />}
-        onClick={() => gridRef.current.scrollToNextPage()}
-      />,
-      <ToolbarButton
-        key="jump-to-bottom"
-        text={formatMessage({
-          id: 'odc.components.DDLResultSet.JumpToTheBottom',
-          defaultMessage: '跳至底部'
-        })}
-        icon={
-          <VerticalLeftOutlined
-            style={{
-              transform: 'rotate(90deg)'
-            }}
-          />
-        }
-        onClick={() => gridRef.current.scrollToRow(rows.length - 1)}
-      />
+        }),
+        <DownOutlined />,
+        () => goToPage(pageIndex + 1)
+      )
     ];
   };
 
@@ -1499,39 +1648,49 @@ const DDLResultSet: React.FC<IProps> = function (props) {
         flexDirection: 'column'
       }}
     >
-      <Spin spinning={false}>
+      <Spin spinning={isPageBusy}>
         <Toolbar compact>
           <div className={styles.toolsLeft}>{renderAllButtonGroups()}</div>
           <div className={styles.toolsRight}>
             <span className={styles.limit}>
-              {isTableData || isViewData || isMvViewData || isShowLimit ? (
+              {showPagination ||
+              isTableData ||
+              isViewData ||
+              isMvViewData ||
+              isShowLimit ? (
                 <>
                   {formatMessage({
-                    id: 'workspace.window.sql.limit',
-                    defaultMessage: '展示数据量'
+                    id: 'odc.components.DDLResultSet.PageSizeLabel',
+                    defaultMessage: '每页行数'
                   })}
-                  <BasicInputNumber
-                    onInput={(limit) => {
-                      if (limit == '' || isNil(limit)) {
-                        setLimit(0);
-                      }
-                    }}
-                    size="small"
-                    onChange={(limit) => setLimit(Number(limit) || 0)}
-                    min={1}
-                    precision={0}
-                    placeholder={formatMessage({
-                      id: 'workspace.window.sql.limit.placeholder',
-                      defaultMessage: '1000'
-                    })}
-                    style={{
-                      width: 70,
-                      marginLeft: 8
-                    }}
-                    onPressEnter={() => {
-                      onRefresh(limit || 1000);
-                    }}
-                  />
+                  <BasicToolTip title={isEditing ? editGuardTip : undefined}>
+                    <span style={{ display: 'inline-block', marginLeft: 8 }}>
+                      <BasicInputNumber
+                        value={limit || undefined}
+                        disabled={isPageBusy || isEditing}
+                        onInput={(v) => {
+                          if (v == '' || isNil(v)) {
+                            setLimit(0);
+                          }
+                        }}
+                        size="small"
+                        onChange={(v) => setLimit(Number(v) || 0)}
+                        min={1}
+                        max={maxPageSize}
+                        precision={0}
+                        placeholder={String(defaultPageSize)}
+                        style={{
+                          width: 70
+                        }}
+                        onPressEnter={() => {
+                          confirmPageSize();
+                        }}
+                        onBlur={() => {
+                          confirmPageSize();
+                        }}
+                      />
+                    </span>
+                  </BasicToolTip>
                 </>
               ) : null}
               <SearchInput
