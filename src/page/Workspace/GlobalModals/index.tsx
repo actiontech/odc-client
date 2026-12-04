@@ -25,7 +25,6 @@ import { ModalStore } from '@/store/modal';
 import { inject, observer } from 'mobx-react';
 import React from 'react';
 import CreateSequenceModal from '../components/CreateSequenceModal';
-import ODCSetting from '@/component/ODCSetting';
 import SelectDatabase from '@/component/SelectDatabase/index';
 import DatabaseSearchModal from '@/page/Workspace/SideBar/ResourceTree/DatabaseSearchModal';
 
