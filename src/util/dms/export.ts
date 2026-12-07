@@ -15,6 +15,24 @@ type Params = {
   projectName: string;
 };
 
+// DMS workflowNameRule 只接受字母、数字、中文、中划线、下划线。
+// 预填只清洗 schema 片段；校验规则本身不动。
+const WORKFLOW_NAME_DISALLOWED = /[^\u4e00-\u9fa5_a-zA-Z0-9_-]/g;
+
+const workflowNameToken = (raw?: string): string => {
+  const cleaned = (raw || '').replace(WORKFLOW_NAME_DISALLOWED, '');
+  return cleaned || 'unknown';
+};
+
+// PG ODC 节点常为 catalog.schema；DMS/SQLE 连库只要真实 database（catalog）。
+const resolveDmsDatabaseName = (schemaName?: string): string | undefined => {
+  if (!schemaName) {
+    return schemaName;
+  }
+  const catalog = schemaName.split('.')[0];
+  return catalog || schemaName;
+};
+
 const createUrlParams = (params: {
   baseUrl?: string;
   sql?: string;
@@ -30,8 +48,9 @@ const createUrlParams = (params: {
     // 构建数据对象
     const exportData: Record<string, any> = {};
 
-    if (params.schemaName) {
-      exportData.databaseName = params.schemaName;
+    const databaseName = resolveDmsDatabaseName(params.schemaName);
+    if (databaseName) {
+      exportData.databaseName = databaseName;
     }
     if (params.instanceName) {
       exportData.instanceName = params.instanceName;
@@ -91,9 +110,9 @@ const createUrlParams = (params: {
 
 export const generateDMSExportUrl = (params: Params): string => {
   const { sql, instanceName, schemaName, desc, projectName } = params;
-  const taskName = `export_${
-    schemaName || 'unknown'
-  }_from_workbench_${dayjs().format('YYYYMMDDhhmmss')}`;
+  const taskName = `export_${workflowNameToken(
+    schemaName
+  )}_from_workbench_${dayjs().format('YYYYMMDDhhmmss')}`;
 
   const baseUrl = `${ROUTE_PATHS.BASE.TRANSIT.index.path}?from=${TRANSIT_FROM_CONSTANT.odc_client}&project_name=${projectName}&to=create_export_workflow`;
 
