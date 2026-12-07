@@ -31,9 +31,12 @@ import {
 } from './style';
 import { BasicToolTip } from '@actiontech/dms-kit';
 import MineItem from '@/layout/SpaceContainer/Sider/MineItem';
+import ODCSetting from '@/component/ODCSetting';
+import modal from '@/store/modal';
 import { formatMessage } from '@/util/intl';
 import MenuItem from '@/layout/SpaceContainer/Sider/MenuItem';
 import AvailabilityZoneSwitcher from './AvailabilityZoneSwitcher';
+import { ControlOutlined } from '@ant-design/icons';
 
 interface IItem {
   title: string;
@@ -131,45 +134,35 @@ const ActivityBarNew: React.FC = () => {
       </TopSectionStyleWrapper>
 
       <BottomSectionStyleWrapper>
-        {/* <ToggleButtonStyleWrapper onClick={() => setCollapsed((v) => !v)}>
-          <Icon
-            component={collapsed ? MenuUnfoldOutlined : MenuFoldOutlined}
-            style={{ fontSize: 16 }}
-          />
-          <ItemLabelStyleWrapper>
-            {collapsed
-              ? formatMessage({ id: 'odc.Workspace.ActivityBarNew.Expand', defaultMessage: '展开' })
-              : formatMessage({
-                  id: 'odc.Workspace.ActivityBarNew.Collapse',
-                  defaultMessage: '折叠',
-                })}
-          </ItemLabelStyleWrapper>
-        </ToggleButtonStyleWrapper>
-        <DividerLineStyleWrapper />
         <Space size={8} direction="vertical">
-          <SettingItem collapsed={collapsed} />
-          <HelpItem>
-            <MenuItem
-              disableTip={true}
-              icon={BulbOutlined}
-              collapsed={collapsed}
-              label={formatMessage({
-                id: 'odc.Index.Sider.Help',
-                defaultMessage: '帮助'
-              })}
-            />
-          </HelpItem> */}
-        <MineItem>
+          {/*
+            恢复「设置」可达路径并挂载 ODCSetting。
+            图标刻意不用 SettingOutlined，避免与 SQLConfig 工具栏 `.anticon-setting` 抢 first()（会话查询上限工具依赖后者）。
+          */}
           <MenuItem
-            disableTip={true}
-            icon={UserOutlined}
+            onClick={async () => {
+              await modal.changeOdcSettingVisible(true);
+            }}
+            icon={ControlOutlined}
             collapsed={collapsed}
             label={formatMessage({
-              id: 'odc.Index.Sider.Mine',
-              defaultMessage: '我的'
+              id: 'src.layout.SpaceContainer.Sider.SettingItem.CBBE0F8B',
+              defaultMessage: '设置'
             })}
           />
-        </MineItem>
+          <ODCSetting />
+          <MineItem>
+            <MenuItem
+              disableTip={true}
+              icon={UserOutlined}
+              collapsed={collapsed}
+              label={formatMessage({
+                id: 'odc.Index.Sider.Mine',
+                defaultMessage: '我的'
+              })}
+            />
+          </MineItem>
+        </Space>
       </BottomSectionStyleWrapper>
     </ActivityBarRootStyleWrapper>
   );

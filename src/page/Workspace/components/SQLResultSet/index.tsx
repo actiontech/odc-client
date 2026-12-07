@@ -787,6 +787,48 @@ const SQLResultSet: React.FC<IProps> = function (props) {
                       resultHeight={resultHeight - TAB_HEADER_HEIGHT}
                       generalSqlType={set.generalSqlType}
                       traceId={set.traceId}
+                      pageIndex={set.pageIndex ?? 1}
+                      pageSize={
+                        set.pageSize ?? session?.params?.queryLimit ?? 1000
+                      }
+                      hasNext={set.hasNext}
+                      pageable={set.pageable !== false}
+                      onPageChange={async (nextPageIndex, pageSize) => {
+                        await sqlStore.refreshResultSet(
+                          pageKey,
+                          i,
+                          session?.sessionId,
+                          {
+                            pageIndex: nextPageIndex,
+                            queryLimit: pageSize,
+                            queryOffset: (nextPageIndex - 1) * pageSize
+                          }
+                        );
+                      }}
+                      onPageSizeChange={async (pageSize) => {
+                        await sqlStore.refreshResultSet(
+                          pageKey,
+                          i,
+                          session?.sessionId,
+                          {
+                            pageIndex: 1,
+                            queryLimit: pageSize,
+                            queryOffset: 0
+                          }
+                        );
+                      }}
+                      onRefresh={async (pageSize) => {
+                        await sqlStore.refreshResultSet(
+                          pageKey,
+                          i,
+                          session?.sessionId,
+                          {
+                            pageIndex: 1,
+                            queryLimit: pageSize,
+                            queryOffset: 0
+                          }
+                        );
+                      }}
                       onExport={() => {
                         if (set.allowExport) {
                           openDMSExportWorkflow({

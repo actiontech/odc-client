@@ -129,7 +129,8 @@ export async function queryTableOrViewData(
   tableOrViewName: string,
   queryLimit: number,
   addRowID?: boolean,
-  sessionId?: string
+  sessionId?: string,
+  queryOffset: number = 0
 ) {
   const sid = generateDatabaseSid(dbName, sessionId);
   const res = await request.post(
@@ -139,6 +140,7 @@ export async function queryTableOrViewData(
         schemaName: dbName,
         tableOrViewName,
         queryLimit,
+        queryOffset,
         addROWID: addRowID
       }
     }
