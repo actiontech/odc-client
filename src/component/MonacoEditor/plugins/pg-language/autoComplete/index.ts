@@ -232,20 +232,30 @@ class PGAutoComplete implements monaco.languages.CompletionItemProvider {
           break;
         }
         case 'objectAccess': {
-          // 对象访问，可能是 schema.table 或 table.column
-          // PostgreSQL 使用 schema.table 格式
+          // 对象访问，可能是 schema.table、catalog.schema 或 table.column
+          // PostgreSQL 使用 schema.table；Path A 库名可为 catalog.schema
           const objectName = context.objectName;
           if (objectName) {
             const schemaList = await modelOptions?.getSchemaList?.();
+            const parts = objectName.split('.');
 
-            // 检查是否是 schema
-            const isSchema = schemaList?.includes(objectName);
+            const matchedSchema = schemaList?.find(
+              (s) =>
+                s === objectName ||
+                s.toLowerCase() === objectName.toLowerCase() ||
+                s.endsWith('.' + objectName) ||
+                s.toLowerCase().endsWith('.' + objectName.toLowerCase()) ||
+                (parts.length === 2 &&
+                  (s === parts[1] || s.toLowerCase() === parts[1].toLowerCase()))
+            );
 
-            if (isSchema) {
-              // 是 schema，获取该 schema 下的表列表
+            if (matchedSchema) {
+              // 命中 schema（短名或 Path A），列出该 schema 下表
+              const schemaForList =
+                parts.length === 2 ? parts[1] : objectName;
               const tableSuggestions = await this.getTableList(
                 model,
-                objectName,
+                schemaForList,
                 range
               );
               suggestions.push(...tableSuggestions);
