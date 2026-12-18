@@ -24,8 +24,9 @@ import { Tooltip } from 'antd';
 
 import { getDataSourceStyleByConnectType } from '@/common/datasource';
 import datasourceStatus from '@/store/datasourceStatus';
+import { observer } from 'mobx-react';
 
-export default function StatusIcon({ item }: { item: IConnection }) {
+export default observer(function StatusIcon({ item }: { item: IConnection }) {
   const statusInfo = datasourceStatus.statusMap.get(item.id) || item.status;
   const status = statusInfo?.status;
   const icon = getDataSourceStyleByConnectType(item.type)?.icon;
@@ -125,4 +126,4 @@ export default function StatusIcon({ item }: { item: IConnection }) {
       );
     }
   }
-}
+});

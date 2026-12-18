@@ -1,0 +1,202 @@
+/*
+ * Copyright 2023 OceanBase
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { batchTest } from '@/common/network/connection';
+import { IConnectionStatus } from '@/d.ts';
+import {
+  DataSourceStatusStore,
+  MAX_TESTING_POLL_COUNT
+} from './datasourceStatus';
+
+jest.mock('@/common/network/connection', () => ({
+  batchTest: jest.fn()
+}));
+
+const mockedBatchTest = batchTest as jest.MockedFunction<typeof batchTest>;
+
+const POLL_INTERVAL_MS = 2000;
+
+function statusOf(status: IConnectionStatus) {
+  return {
+    errorCode: '',
+    errorMessage: '',
+    status,
+    type: 'MySQL'
+  };
+}
+
+async function flushPromises() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe('DataSourceStatusStore poll cleanup', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockedBatchTest.mockReset();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('dequeues requested ids missing from batchTest response immediately', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest
+      .mockResolvedValueOnce({
+        1: statusOf(IConnectionStatus.TESTING)
+      })
+      .mockResolvedValue({
+        1: statusOf(IConnectionStatus.ACTIVE)
+      });
+
+    store.asyncUpdateStatus([1, 2]);
+    await flushPromises();
+
+    expect(mockedBatchTest).toHaveBeenNthCalledWith(1, [1, 2]);
+    expect(store.statusMap.get(2)?.status).toBe(IConnectionStatus.UNKNOWN);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS);
+    await flushPromises();
+
+    expect(mockedBatchTest).toHaveBeenNthCalledWith(2, [1]);
+    expect(mockedBatchTest.mock.calls[1][0]).not.toContain(2);
+    expect(store.statusMap.get(1)?.status).toBe(IConnectionStatus.ACTIVE);
+
+    store.reset();
+  });
+
+  it('stops infinite polling after consecutive TESTING hits the cap', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest.mockResolvedValue({
+      9: statusOf(IConnectionStatus.TESTING)
+    });
+
+    store.asyncUpdateStatus([9]);
+    await flushPromises();
+
+    for (let i = 1; i < MAX_TESTING_POLL_COUNT; i += 1) {
+      jest.advanceTimersByTime(POLL_INTERVAL_MS);
+      await flushPromises();
+    }
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(MAX_TESTING_POLL_COUNT);
+    expect(store.statusMap.get(9)?.status).toBe(IConnectionStatus.UNKNOWN);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 5);
+    await flushPromises();
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(MAX_TESTING_POLL_COUNT);
+
+    store.reset();
+  });
+
+  it('lets a reachable datasource reach ACTIVE within the poll window', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest
+      .mockResolvedValueOnce({
+        3: statusOf(IConnectionStatus.TESTING)
+      })
+      .mockResolvedValueOnce({
+        3: statusOf(IConnectionStatus.ACTIVE)
+      });
+
+    store.asyncUpdateStatus([3]);
+    await flushPromises();
+
+    expect(store.statusMap.get(3)?.status).toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS);
+    await flushPromises();
+
+    expect(store.statusMap.get(3)?.status).toBe(IConnectionStatus.ACTIVE);
+    expect(mockedBatchTest).toHaveBeenCalledTimes(2);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 3);
+    await flushPromises();
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(2);
+
+    store.reset();
+  });
+
+  it('does not reset consecutive TESTING count when the same ids are re-enqueued', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest.mockResolvedValue({
+      9: statusOf(IConnectionStatus.TESTING)
+    });
+
+    store.asyncUpdateStatus([9]);
+    await flushPromises();
+
+    const midPollCount = 10;
+    for (let i = 1; i < midPollCount; i += 1) {
+      jest.advanceTimersByTime(POLL_INTERVAL_MS);
+      await flushPromises();
+    }
+    expect(mockedBatchTest).toHaveBeenCalledTimes(midPollCount);
+
+    store.asyncUpdateStatus([9]);
+    await flushPromises();
+
+    for (let i = midPollCount; i < MAX_TESTING_POLL_COUNT; i += 1) {
+      jest.advanceTimersByTime(POLL_INTERVAL_MS);
+      await flushPromises();
+    }
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(MAX_TESTING_POLL_COUNT);
+    expect(store.statusMap.get(9)?.status).toBe(IConnectionStatus.UNKNOWN);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 5);
+    await flushPromises();
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(MAX_TESTING_POLL_COUNT);
+
+    store.reset();
+  });
+
+  it('still stops after store rebuild simulating page reload', async () => {
+    mockedBatchTest.mockResolvedValue({
+      9: statusOf(IConnectionStatus.TESTING)
+    });
+
+    const firstStore = new DataSourceStatusStore();
+    firstStore.asyncUpdateStatus([9]);
+    await flushPromises();
+    firstStore.reset();
+
+    const rebuiltStore = new DataSourceStatusStore();
+    rebuiltStore.asyncUpdateStatus([9]);
+    await flushPromises();
+
+    for (let i = 1; i < MAX_TESTING_POLL_COUNT; i += 1) {
+      jest.advanceTimersByTime(POLL_INTERVAL_MS);
+      await flushPromises();
+    }
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(MAX_TESTING_POLL_COUNT + 1);
+    expect(rebuiltStore.statusMap.get(9)?.status).toBe(
+      IConnectionStatus.UNKNOWN
+    );
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 5);
+    await flushPromises();
+
+    expect(mockedBatchTest).toHaveBeenCalledTimes(MAX_TESTING_POLL_COUNT + 1);
+
+    rebuiltStore.reset();
+  });
+});
