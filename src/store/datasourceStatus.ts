@@ -58,14 +58,42 @@ export class DataSourceStatusStore {
     });
   }
 
+  private isEmptyStatusResult(data: unknown): boolean {
+    if (data == null) {
+      return true;
+    }
+    if (typeof data !== 'object') {
+      return true;
+    }
+    return Object.keys(data as object).length === 0;
+  }
+
+  private failCloseRequestedIds(requestedIds: IDatasource['id'][]) {
+    runInAction(() => {
+      requestedIds.forEach((id) => {
+        this.markUnknownAndDequeue(id);
+      });
+      this.statusMap = new Map(this.statusMap);
+    });
+  }
+
   private async fetchStatus() {
     if (!this.queue.size || this.status === 'stop') {
       this.status = 'stop';
       return;
     }
     const requestedIds = Array.from(this.queue);
-    const data = await batchTest(requestedIds);
-    if (!data) {
+    let data: Awaited<ReturnType<typeof batchTest>>;
+    try {
+      data = await batchTest(requestedIds);
+    } catch (e) {
+      this.failCloseRequestedIds(requestedIds);
+      this.status = 'stop';
+      return;
+    }
+    if (this.isEmptyStatusResult(data)) {
+      // 状态接口失败或空结果：不得只停轮询却让已 TESTING 项继续旋转
+      this.failCloseRequestedIds(requestedIds);
       this.status = 'stop';
       return;
     }

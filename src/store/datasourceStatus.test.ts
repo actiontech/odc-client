@@ -199,4 +199,79 @@ describe('DataSourceStatusStore poll cleanup', () => {
 
     rebuiltStore.reset();
   });
+
+  it('leaves TESTING after batchTest returns null', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest
+      .mockResolvedValueOnce({
+        7: statusOf(IConnectionStatus.TESTING)
+      })
+      .mockResolvedValueOnce(null as any);
+
+    store.asyncUpdateStatus([7]);
+    await flushPromises();
+    expect(store.statusMap.get(7)?.status).toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS);
+    await flushPromises();
+
+    expect(store.statusMap.get(7)?.status).toBe(IConnectionStatus.UNKNOWN);
+    expect(store.statusMap.get(7)?.status).not.toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 5);
+    await flushPromises();
+    expect(mockedBatchTest).toHaveBeenCalledTimes(2);
+
+    store.reset();
+  });
+
+  it('leaves TESTING after batchTest returns an empty result', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest
+      .mockResolvedValueOnce({
+        8: statusOf(IConnectionStatus.TESTING)
+      })
+      .mockResolvedValueOnce({});
+
+    store.asyncUpdateStatus([8]);
+    await flushPromises();
+    expect(store.statusMap.get(8)?.status).toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS);
+    await flushPromises();
+
+    expect(store.statusMap.get(8)?.status).toBe(IConnectionStatus.UNKNOWN);
+    expect(store.statusMap.get(8)?.status).not.toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 5);
+    await flushPromises();
+    expect(mockedBatchTest).toHaveBeenCalledTimes(2);
+
+    store.reset();
+  });
+
+  it('leaves TESTING after batchTest throws', async () => {
+    const store = new DataSourceStatusStore();
+    mockedBatchTest
+      .mockResolvedValueOnce({
+        6: statusOf(IConnectionStatus.TESTING)
+      })
+      .mockRejectedValueOnce(new Error('status request failed'));
+
+    store.asyncUpdateStatus([6]);
+    await flushPromises();
+    expect(store.statusMap.get(6)?.status).toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS);
+    await flushPromises();
+
+    expect(store.statusMap.get(6)?.status).toBe(IConnectionStatus.UNKNOWN);
+    expect(store.statusMap.get(6)?.status).not.toBe(IConnectionStatus.TESTING);
+
+    jest.advanceTimersByTime(POLL_INTERVAL_MS * 5);
+    await flushPromises();
+    expect(mockedBatchTest).toHaveBeenCalledTimes(2);
+
+    store.reset();
+  });
 });
